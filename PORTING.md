@@ -66,6 +66,14 @@ had previously compiled.
 6. **`IPV6_RECVPKTINFO`/`IPV6_PKTINFO` undeclared** (`airscan-wsdd.c`) —
    Darwin hides the RFC 3542 API behind `-D__APPLE_USE_RFC_3542`, which
    must be defined before `<netinet/in.h>`, hence the Makefile.
+7. **`conflicting types for 'compat_pipe2'`** (`airscan-compat-avahi.c`,
+   macOS 27 SDK) — the macOS 27 SDK adds `pipe2()` (and `dup3()`) to
+   `<sys/unistd.h>`. The `pipe2` macro in `airscan-compat-avahi.h` was
+   defined before `<unistd.h>` was seen, so it renamed the SDK's prototype
+   to `compat_pipe2`. The header now includes `<unistd.h>` before defining
+   the macro — the same fix as `uuid_parse` and `socket()`. The shim is
+   still used on 27, so the binary keeps running on earlier macOS, where
+   the native `pipe2()` does not exist.
 
 The `socket()` macro in `airscan-compat-avahi.h` — which redefines
 `socket()` so existing call sites need no edits, and which looks like the
@@ -149,6 +157,16 @@ startup takes around ten seconds because AirSane opens the scanner to
 enumerate options, and with `KeepAlive` and the 10-second default a
 crash-looping daemon would hammer the device.
 
+**`ld: library 'sane' not found` during `sudo make install`** happens when
+the shell exports `LIBRARY_PATH` containing `/opt/homebrew/lib`. CMake (seen
+with 4.5) then counts that directory as an implicit link directory and drops
+AirSane's own `link_directories(/opt/homebrew/lib)` from the link line,
+relying on clang to add it back from the environment. AirSane regenerates
+`version.cpp` on every build, so `make install` relinks, and sudo strips
+`LIBRARY_PATH`, so that relink fails even though the plain `make` before it
+succeeded. `build-macos.sh` runs `cmake` and `make` with `LIBRARY_PATH`
+unset, so CMake writes the `-L` into the link line explicitly.
+
 **Local-network privacy is not the problem**, despite being the obvious
 suspect on recent macOS. A root LaunchDaemon probes over multicast and
 receives responses normally; the log shows `200 OK` coming back from the
@@ -191,7 +209,11 @@ use-after-free, cross-thread `quit`, domain helpers,
 - Intel Macs. The Makefile detects the Homebrew prefix, so this is
   expected to work, but it has not been run.
 - Any scanner other than the one in `README.md`, and any macOS version
-  other than 26.
+  other than 26 and 27. On macOS 27.2.1 (SDK 27.2) the build, the unit
+  tests, `airscan-discover`, `scanimage -L`, a 300 dpi colour scan, the
+  Bonjour advert, the per-scanner eSCL endpoint, and `scanimage -L`
+  alongside a running AirSane daemon have been verified. Image Capture has
+  not been checked on 27.
 
 ## Upstream pinning
 

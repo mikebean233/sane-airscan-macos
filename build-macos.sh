@@ -125,8 +125,14 @@ if [ "$STEP" = all ] || [ "$STEP" = airsane ]; then
     rm -rf "$WORK/AirSane-build"
     mkdir -p "$WORK/AirSane-build"
     cd "$WORK/AirSane-build"
-    cmake ../AirSane
-    make
+    # Configure and build without LIBRARY_PATH. If it names
+    # /opt/homebrew/lib, CMake treats that as an implicit link directory
+    # and drops AirSane's link_directories(/opt/homebrew/lib), relying on
+    # clang to add it back from the environment. `sudo make install'
+    # relinks (version.cpp is regenerated on every build) and sudo strips
+    # LIBRARY_PATH, so the relink fails with "library 'sane' not found".
+    env -u LIBRARY_PATH cmake ../AirSane
+    env -u LIBRARY_PATH make
 
     say "Installing AirSane"
     sudo make install
