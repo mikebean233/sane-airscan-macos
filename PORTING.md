@@ -66,6 +66,14 @@ had previously compiled.
 6. **`IPV6_RECVPKTINFO`/`IPV6_PKTINFO` undeclared** (`airscan-wsdd.c`) —
    Darwin hides the RFC 3542 API behind `-D__APPLE_USE_RFC_3542`, which
    must be defined before `<netinet/in.h>`, hence the Makefile.
+7. **`conflicting types for 'compat_pipe2'`** (`airscan-compat-avahi.c`,
+   macOS 27 SDK) — the macOS 27 SDK adds `pipe2()` (and `dup3()`) to
+   `<sys/unistd.h>`. The `pipe2` macro in `airscan-compat-avahi.h` was
+   defined before `<unistd.h>` was seen, so it renamed the SDK's prototype
+   to `compat_pipe2`. The header now includes `<unistd.h>` before defining
+   the macro — the same fix as `uuid_parse` and `socket()`. The shim is
+   still used on 27, so the binary keeps running on earlier macOS, where
+   the native `pipe2()` does not exist.
 
 The `socket()` macro in `airscan-compat-avahi.h` — which redefines
 `socket()` so existing call sites need no edits, and which looks like the
@@ -149,10 +157,61 @@ startup takes around ten seconds because AirSane opens the scanner to
 enumerate options, and with `KeepAlive` and the 10-second default a
 crash-looping daemon would hammer the device.
 
-**Local-network privacy is not the problem**, despite being the obvious
-suspect on recent macOS. A root LaunchDaemon probes over multicast and
-receives responses normally; the log shows `200 OK` coming back from the
-scanner. Do not pursue this without evidence from the log.
+**`ld: library 'sane' not found` during `sudo make install`** happens when
+the shell exports `LIBRARY_PATH` containing `/opt/homebrew/lib`. CMake (seen
+with 4.5) then counts that directory as an implicit link directory and drops
+AirSane's own `link_directories(/opt/homebrew/lib)` from the link line,
+relying on clang to add it back from the environment. AirSane regenerates
+`version.cpp` on every build, so `make install` relinks, and sudo strips
+`LIBRARY_PATH`, so that relink fails even though the plain `make` before it
+succeeded. `build-macos.sh` runs `cmake` and `make` with `LIBRARY_PATH`
+unset, so CMake writes the `-L` into the link line explicitly.
+
+**Local-network privacy is not the daemon's problem**, despite being the
+obvious suspect on recent macOS. A root LaunchDaemon probes over multicast
+and receives responses normally; the log shows `200 OK` coming back from
+the scanner. Do not pursue this for the daemon without evidence from the
+log. It *can* affect `airscan-discover` and `scanimage` started from a
+terminal: on macOS 27, discovery from an iTerm2 shell that had worked two
+days earlier failed with `send_probe: No route to host` (`EHOSTUNREACH`)
+on every interface while `ping` reached the scanner and the daemon kept
+working. That signature, not an empty device list alone, is the evidence
+to look for.
+
+**File-descriptor exhaustion comes from other SANE backends, not this
+port.** The daemon's log showed `server finished with error status -1,
+last error was 24: Too many open files`, and `airsaned` crashed several
+times a day (EXC_BAD_ACCESS in `_pthread_tsd_cleanup`, calling a
+destructor at an unmapped address after its library was unloaded). A
+harness looping `sane_init` / `sane_get_devices` / `sane_exit` against
+libsane (`test-fd-leak.c`; `test-fd-leak.sh` runs it once per backend)
+found, with sane-backends 1.4.0:
+
+- sane-airscan alone returns to its baseline descriptor count every
+  cycle.
+- With Homebrew's stock `dll.conf` (~70 backends), each cycle leaks 74
+  pipes and 1 socket. That is 37 backends leaking 2 pipes each, all of
+  them USB backends using `sanei_usb`/libusb, and `magicolor` leaking 1
+  socket on top. `pixma` does not leak.
+- A freshly started daemon held 92 pipes within two minutes; with
+  `dll.conf` trimmed to `pixma` (airscan comes from `dll.d`), it held 10.
+
+Whether the crash is caused by the exhaustion, or only shares its trigger
+(AirSane reinitialising SANE, which unloads every backend), is not
+established. The leak is a sane-backends issue worth reporting there.
+
+**Apps can't pick the input source automatically.** HP Easy Scan's
+automatic mode, and similar logic in other apps, reads the `AdfState` the
+scanner reports in eSCL `ScannerStatus`. AirSane never includes it: at
+the pinned revision its `temporaryAdfStatusString()` is never called. It
+would have nothing to report anyway, since SANE has no standard query for
+"paper in the feeder" and sane-airscan only learns the feeder is empty
+when a scan fails with `SANE_STATUS_NO_DOCS`. The printer does know: over
+WSD it reports `InputTrayEmpty`. Making automatic mode work would need
+sane-airscan to expose that state as an option and AirSane to report it.
+Until then the app falls back to the feeder, and an empty feeder produces
+a "load document" error even with a page on the glass. Explicit Flatbed
+and Document Feeder selections both work.
 
 ## Verified and unverified
 
@@ -191,7 +250,11 @@ use-after-free, cross-thread `quit`, domain helpers,
 - Intel Macs. The Makefile detects the Homebrew prefix, so this is
   expected to work, but it has not been run.
 - Any scanner other than the one in `README.md`, and any macOS version
-  other than 26.
+  other than 26 and 27. On macOS 27.2.1 (SDK 27.2) the build, the unit
+  tests, `airscan-discover`, `scanimage -L`, a 300 dpi colour scan, the
+  Bonjour advert, the per-scanner eSCL endpoint, and `scanimage -L`
+  alongside a running AirSane daemon have been verified. Image Capture has
+  not been checked on 27.
 
 ## Upstream pinning
 

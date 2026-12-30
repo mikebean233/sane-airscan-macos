@@ -136,6 +136,12 @@ embedded web server (often under Networking → Advanced → Web Services).
 Failing that, skip discovery entirely — copy `airscan.conf.template` over
 your `airscan.conf` (see below) and enter the device URL by hand.
 
+If `airscan-discover -d` shows `send_probe: No route to host` on every
+interface while the scanner answers `ping`, macOS is most likely blocking
+multicast from your terminal app. Allow it under System Settings → Privacy &
+Security → Local Network. This only affects tools started from a terminal;
+the AirSane LaunchDaemon runs as root and is not subject to it.
+
 **`scanimage -L` finds nothing while AirSane is running.** You are running
 a backend built before the `SO_REUSEPORT` fix. Two processes cannot share
 the WS-Discovery port without it on macOS, so the daemon locks everyone
@@ -148,13 +154,40 @@ else out silently. Rebuild and reinstall the backend.
 grep -E 'found:|ignoring|published' /var/log/airsaned.log
 ```
 
-`ignoring airscan:...` means AirSane's ignore list matched your device —
-see `airsane-ignore.conf`, which this repo installs to fix exactly that.
+These lines are only written with `--debug=true`, which `airsaned.plist`
+leaves commented out; without it the log stays empty even when everything
+works. `ignoring airscan:...` means AirSane's ignore list matched your
+device — see `airsane-ignore.conf`, which this repo installs to fix exactly
+that.
+
+When AirSane serves more than one scanner, `/eSCL/...` answers for only
+one of them. Each scanner also has its own path, given by the `rs=` key of
+its Bonjour record (`dns-sd -L "<name>" _uscan._tcp`).
+
+**AirSane keeps restarting, and its log says `Too many open files`.** Many
+of the stock SANE USB backends leak two pipes every time SANE is
+initialised and shut down. AirSane does that repeatedly, so with the stock
+list of ~70 backends it runs out of file descriptors within hours, and
+crash reports for `airsaned` pile up in `/Library/Logs/DiagnosticReports`.
+Trim `dll.conf` (see below for where it lives) to the backends for
+scanners you actually own. `airscan` is enabled separately through
+`dll.d/airscan` and does not need to be listed. Keep a copy of the
+original, and redo this after `brew upgrade sane-backends`. To check
+whether a backend you need is one of the leaky ones, run
+`./test-fd-leak.sh <backend>`; with no arguments it checks your whole
+current list and prints nothing if it is clean.
+
+**HP Easy Scan (or another app) reports a "load document" error when
+scanning from the glass.** Its automatic source selection asked for the
+document feeder. Apps decide by asking the scanner whether the feeder has
+paper in it, and AirSane never answers that question, so they fall back to
+the feeder. Choose Flatbed or Document Feeder explicitly instead of the
+automatic setting.
 
 **Everything breaks after `brew upgrade sane-backends`.** Homebrew's
 libsane has its config and backend directories compiled in as *versioned
 Cellar paths*, so an upgrade orphans both. Re-run `./build-macos.sh
-airscan`.
+airscan`, and redo any `dll.conf` trimming.
 
 **Configuration file locations.** Not where you would expect on Homebrew —
 `$(brew --prefix)/etc/sane.d` holds only symlinks, and libsane never reads
@@ -202,6 +235,7 @@ scanners are expected to work, but reports either way are welcome.
 | `airsane-ignore.conf` | AirSane device ignore list, narrowed so WSD devices are not blacklisted. |
 | `airscan.conf.template` | Manual device entry, for when multicast discovery is unavailable. |
 | `test-compat-eloop.c` | Standalone test for the avahi-replacement event loop. |
+| `test-fd-leak.c`, `test-fd-leak.sh` | Finds SANE backends that leak file descriptors across `sane_init`/`sane_exit`, which is what exhausts AirSane. Run `./test-fd-leak.sh`. |
 | `PORTING.md` | Technical notes: what the patch does, what broke, what is still unverified. |
 
 ## Licence

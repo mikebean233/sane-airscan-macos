@@ -1027,10 +1027,10 @@ index 0000000..8774b71
 + */
 diff --git a/airscan-compat-avahi.h b/airscan-compat-avahi.h
 new file mode 100644
-index 0000000..1a1f83c
+index 0000000..072e8a4
 --- /dev/null
 +++ b/airscan-compat-avahi.h
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,230 @@
 +/* AirScan (a.k.a. eSCL) backend for SANE -- macOS compatibility layer
 + *
 + * Drop-in replacement for the subset of avahi-common used by sane-airscan.
@@ -1235,6 +1235,8 @@ index 0000000..1a1f83c
 +
 +/******************** Darwin: pipe2 ********************/
 +#ifndef OS_HAVE_PIPE2
++#include <unistd.h>   /* SDK 27+ declares pipe2(); see it before the macro */
++
 +int
 +compat_pipe2 (int fds[2], int flags);
 +
@@ -1783,10 +1785,10 @@ index c77230a..fb43b87 100644
  /* vim:ts=8:sw=4:et
   */
 diff --git a/airscan.h b/airscan.h
-index 7001979..1fada3f 100644
+index 7001979..5a015cc 100644
 --- a/airscan.h
 +++ b/airscan.h
-@@ -7,9 +7,56 @@
+@@ -7,9 +7,57 @@
  #ifndef airscan_h
  #define airscan_h
  
@@ -1814,8 +1816,9 @@ index 7001979..1fada3f 100644
 +
 +#ifdef  __APPLE__
 +    /* Darwin is BSD-derived but has no avahi, no <endian.h>,
-+     * no pipe2(), no SOCK_CLOEXEC/SOCK_NONBLOCK socket flags and
-+     * no __attribute__((alias)) -- Mach-O has no symbol aliases.
++     * no pipe2() before macOS 27, no SOCK_CLOEXEC/SOCK_NONBLOCK socket
++     * flags and no __attribute__((alias)) -- Mach-O has no symbol
++     * aliases.
 +     */
 +#   define OS_HAVE_AF_ROUTE             1
 +#   define OS_HAVE_MACHINE_ENDIAN       1
@@ -1846,7 +1849,7 @@ index 7001979..1fada3f 100644
  
  #include <sane/sane.h>
  #include <sane/saneopts.h>
-@@ -17,6 +64,7 @@
+@@ -17,6 +65,7 @@
  #include <ctype.h>
  #include <math.h>
  #include <pthread.h>
@@ -1854,7 +1857,7 @@ index 7001979..1fada3f 100644
  #include <stdbool.h>
  #include <stddef.h>
  #include <stdio.h>
-@@ -609,23 +657,13 @@ __ptr_array_del (void **a, int i)
+@@ -609,23 +658,13 @@ __ptr_array_del (void **a, int i)
   *   OS_HAVE_IP_MREQN     - OS defines struct ip_mreqn
   *   OS_HAVE_ENDIAN_H     - #include <endian.h> works
   *   OS_HAVE_SYS_ENDIAN_H - #include <sys/endian.h> works
@@ -1884,7 +1887,7 @@ index 7001979..1fada3f 100644
  
  /* Get user's home directory. There is no need to
   * free the returned string
-@@ -883,6 +921,16 @@ void
+@@ -883,6 +922,16 @@ void
  rand_cleanup (void);
  
  /******************** UUID utilities ********************/
